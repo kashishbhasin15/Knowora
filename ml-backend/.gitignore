@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+*.log
+*.ipynb
+
+model/*.nemo
+model/*.json
+model/train_knowora.py
