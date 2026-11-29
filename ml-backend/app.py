@@ -1,170 +1,111 @@
 import os
-import json
-import tempfile
-import threading
 import hmac
 
-import torch
-
 from flask import Flask, request, jsonify
-from nemo.collections.nlp.models import QAModel
+from dotenv import load_dotenv
+
+load_dotenv()
+
+from inference import predict_answer
 
 app = Flask(__name__)
 
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+API_KEY = os.getenv("ML_API_KEY", "")
 
-MODEL_PATH = os.path.join(
-    BASE_DIR,
-    "model",
-    "knowora_qa_finetuned.nemo"
-)
-
-DEVICE = torch.device(
-    "cuda" if torch.cuda.is_available() else "cpu"
-)
-
-torch.set_num_threads(
-    int(os.getenv("TORCH_NUM_THREADS", "2"))
-)
-
-API_KEY = os.environ["ML_API_KEY"]
-
-print("Loading KNOWORA model...", flush=True)
-print("Device:", DEVICE, flush=True)
-
-model = QAModel.restore_from(
-    restore_path=MODEL_PATH,
-    map_location=DEVICE
-)
-
-model.to(DEVICE)
-model.eval()
-model.freeze()
-
-lock = threading.Lock()
-
-print("Model loaded successfully", flush=True)
+if not API_KEY:
+    raise RuntimeError(
+        "ML_API_KEY is not configured"
+    )
 
 
-@app.route("/", methods=["GET"])
+@app.get("/")
 def home():
+
     return jsonify({
-        "service": "KNOWORA ML API",
+        "service": "Knowora ML Backend",
+        "model": "BERT QA INT8 ONNX",
         "status": "running"
     })
 
 
-@app.route("/health", methods=["GET"])
+@app.get("/health")
 def health():
+
     return jsonify({
-        "status": "running",
-        "model": "KNOWORA NeMo QA",
-        "device": str(DEVICE)
+        "success": True,
+        "status": "healthy",
+        "model": "knowora_qa_int8",
+        "device": "CPU"
     })
 
 
-@app.route("/predict", methods=["POST"])
+@app.post("/predict")
 def predict():
 
     supplied_key = request.headers.get(
-        "X-API-Key", ""
+        "X-API-Key",
+        ""
     )
 
-    if not hmac.compare_digest(supplied_key, API_KEY):
+    if not hmac.compare_digest(
+        supplied_key.encode("utf-8"),
+        API_KEY.encode("utf-8")
+    ):
+
         return jsonify({
             "success": False,
-            "error": "Unauthorized"
+            "message": "Unauthorized"
         }), 401
 
-    temp_path = None
+    data = request.get_json(silent=True) or {}
+
+    if not isinstance(data, dict):
+        return jsonify({
+            "success": False,
+            "message": "Invalid request body"
+        }), 400
+
+    question = data.get("question", "")
+    context = data.get("context", "")
+
+    if (
+        not isinstance(question, str)
+        or not isinstance(context, str)
+        or not question.strip()
+        or not context.strip()
+    ):
+
+        return jsonify({
+            "success": False,
+            "message": "Question and context are required"
+        }), 400
+
+    if len(context) > 100000:
+
+        return jsonify({
+            "success": False,
+            "message": "Document exceeds supported length"
+        }), 400
+
+    if len(question) > 2000:
+
+        return jsonify({
+            "success": False,
+            "message": "Question is too long"
+        }), 400
 
     try:
-        data = request.get_json(silent=True) or {}
 
-        question = str(
-            data.get("question", "")
-        ).strip()
-
-        context = str(
-            data.get("context", "")
-        ).strip()
-
-        if not question or not context:
-            return jsonify({
-                "success": False,
-                "error": "Question and context are required"
-            }), 400
-
-        context = context[:100000]
-
-        squad_data = {
-            "version": "2.0",
-            "data": [
-                {
-                    "title": "Knowora Document",
-                    "paragraphs": [
-                        {
-                            "context": context,
-                            "qas": [
-                                {
-                                    "id": "question_1",
-                                    "question": question,
-                                    "answers": [],
-                                    "is_impossible": False
-                                }
-                            ]
-                        }
-                    ]
-                }
-            ]
-        }
-
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            suffix=".json",
-            delete=False,
-            encoding="utf-8"
-        ) as temp_file:
-
-            json.dump(
-                squad_data,
-                temp_file,
-                ensure_ascii=False
-            )
-
-            temp_path = temp_file.name
-
-        with lock:
-            with torch.inference_mode():
-
-                predictions, candidates = model.inference(
-                    input_path=temp_path,
-                    batch_size=1
-                )
-
-        prediction = predictions.get("question_1")
-
-        if isinstance(prediction, (list, tuple)):
-            answer = str(prediction[-1]).strip()
-        else:
-            answer = str(prediction or "").strip()
-
-        confidence = 0.0
-
-        for candidate in candidates.get("question_1", []):
-            if candidate.get("text") == answer:
-                confidence = float(
-                    candidate.get("probability", 0.0)
-                )
-                break
+        result = predict_answer(
+            question=question,
+            context=context
+        )
 
         return jsonify({
             "success": True,
-            "question": question,
-            "answer": answer,
-            "confidence": confidence
+            **result
         })
 
     except Exception:
@@ -173,19 +114,16 @@ def predict():
 
         return jsonify({
             "success": False,
-            "error": "Model inference failed"
+            "message": "Model inference failed"
         }), 500
-
-    finally:
-
-        if temp_path and os.path.exists(temp_path):
-            os.remove(temp_path)
 
 
 if __name__ == "__main__":
 
+    port = int(os.getenv("PORT", "8000"))
+
     app.run(
         host="0.0.0.0",
-        port=int(os.getenv("PORT", "7860")),
+        port=port,
         debug=False
     )

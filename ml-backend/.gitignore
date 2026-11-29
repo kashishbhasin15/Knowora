@@ -6,10 +6,17 @@ __pycache__/
 *.pyc
 .venv/
 venv/
-env/
-*.log
-*.ipynb
 
-model/*.nemo
-model/*.json
-model/train_knowora.py
+*.nemo
+*.ckpt
+*.pth
+*.pt
+*.onnx
+*.onnx.data
+*.zip
+
+model/knowora_train.json
+model/knowora_val.json
+model/knowora_predictions.json
+
+*.log
