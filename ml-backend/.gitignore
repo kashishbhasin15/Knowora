@@ -18,5 +18,6 @@ venv/
 model/knowora_train.json
 model/knowora_val.json
 model/knowora_predictions.json
+model/train_knowora.py
 
 *.log
