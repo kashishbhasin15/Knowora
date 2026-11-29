@@ -1,4 +1,3 @@
-
 import {
   useCallback,
   useEffect,
@@ -8,7 +7,11 @@ import {
   type DragEvent,
 } from 'react'
 
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import {
+  Link,
+  useNavigate,
+  useParams,
+} from 'react-router-dom'
 
 import {
   Menu,
@@ -51,16 +54,56 @@ const ALLOWED_FILE_TYPES = ['.pdf', '.docx', '.txt']
 
 const MAX_FILE_SIZE = 20 * 1024 * 1024
 
+const QA_STATUS_MESSAGES: Record<string, string> = {
+  qa_model_not_configured:
+    'The question answering service is not configured.',
+
+  qa_service_unavailable:
+    'The AI service is temporarily unavailable.',
+
+  qa_service_timeout:
+    'The AI service took too long to respond.',
+
+  qa_service_error:
+    'The AI service returned an error.',
+
+  qa_prediction_failed:
+    'Unable to process your question.',
+
+  unsupported_model_answer:
+    'The answer could not be supported by your document.',
+
+  document_not_found:
+    'The selected document is unavailable or not processed.',
+
+  no_documents_available:
+    'Please upload a readable document or paste text.',
+
+  invalid_question_or_context:
+    'Question or context is missing.',
+
+  question_processing_failed:
+    'Unable to process your question.',
+}
+
 // --------------------------------------------------
 // HELPERS
 // --------------------------------------------------
 
-function getErrorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback
+function getErrorMessage(
+  error: unknown,
+  fallback: string
+) {
+  return error instanceof Error
+    ? error.message
+    : fallback
 }
 
-function groupConversations(conversations: Conversation[]) {
+function groupConversations(
+  conversations: Conversation[]
+) {
   const now = new Date()
+
   now.setHours(0, 0, 0, 0)
 
   const groups: Record<string, Conversation[]> = {
@@ -115,6 +158,7 @@ function isAllowedFile(file: File) {
 
 export default function Chat() {
   const { conversationId } = useParams()
+
   const navigate = useNavigate()
 
   const { user, logout } = useAuth()
@@ -123,45 +167,70 @@ export default function Chat() {
   // STATE
   // ------------------------------------------------
 
-  const [convs, setConvs] = useState<Conversation[]>([])
-  const [searchQuery, setSearchQuery] = useState('')
+  const [convs, setConvs] =
+    useState<Conversation[]>([])
+
+  const [searchQuery, setSearchQuery] =
+    useState('')
 
   const [open, setOpen] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth > 800
+    () =>
+      typeof window !== 'undefined' &&
+      window.innerWidth > 800
   )
 
   const [histErr, setHistErr] = useState('')
 
-  const [msgs, setMsgs] = useState<Message[]>([])
-  const [loadingMsgs, setLoadingMsgs] = useState(false)
+  const [msgs, setMsgs] =
+    useState<Message[]>([])
+
+  const [loadingMsgs, setLoadingMsgs] =
+    useState(false)
 
   const [text, setText] = useState('')
+
   const [ctx, setCtx] = useState('')
 
-  const [docs, setDocs] = useState<Document[]>([])
-  const [sel, setSel] = useState<string | null>(null)
+  const [docs, setDocs] =
+    useState<Document[]>([])
 
-  const [ctxOpen, setCtxOpen] = useState(false)
-  const [pct, setPct] = useState<number | null>(null)
+  const [sel, setSel] =
+    useState<string | null>(null)
 
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState<ApiError | null>(null)
+  const [ctxOpen, setCtxOpen] =
+    useState(false)
+
+  const [pct, setPct] =
+    useState<number | null>(null)
+
+  const [busy, setBusy] =
+    useState(false)
+
+  const [err, setErr] =
+    useState<ApiError | null>(null)
 
   const [online, setOnline] = useState(
-    () => typeof navigator !== 'undefined' && navigator.onLine
+    () =>
+      typeof navigator !== 'undefined' &&
+      navigator.onLine
   )
 
   // ------------------------------------------------
   // REFS
   // ------------------------------------------------
 
-  const abort = useRef<AbortController | null>(null)
+  const abort =
+    useRef<AbortController | null>(null)
 
-  const end = useRef<HTMLDivElement>(null)
+  const end =
+    useRef<HTMLDivElement>(null)
 
   const lastQ = useRef('')
 
   const mounted = useRef(false)
+
+  const activeConversation =
+    useRef<string | null>(conversationId || null)
 
   // ------------------------------------------------
   // COMPONENT LIFECYCLE
@@ -172,7 +241,9 @@ export default function Chat() {
 
     return () => {
       mounted.current = false
+
       abort.current?.abort()
+
       abort.current = null
     }
   }, [])
@@ -181,48 +252,72 @@ export default function Chat() {
   // LOAD CONVERSATION HISTORY
   // ------------------------------------------------
 
-  const refresh = useCallback(async (query = '') => {
-    try {
-      const conversations = await chatService.list(query)
+  const refresh = useCallback(
+    async (query = '') => {
+      try {
+        const conversations =
+          await chatService.list(query)
 
-      if (!mounted.current) return
+        if (!mounted.current) return
 
-      setConvs(conversations)
-      setHistErr('')
-    } catch (error) {
-      if (!mounted.current) return
+        setConvs(conversations)
 
-      setHistErr(
-        getErrorMessage(
-          error,
-          'Unable to load conversation history.'
+        setHistErr('')
+      } catch (error) {
+        if (!mounted.current) return
+
+        setHistErr(
+          getErrorMessage(
+            error,
+            'Unable to load conversation history.'
+          )
         )
-      )
-    }
-  }, [])
+      }
+    },
+    []
+  )
 
   useEffect(() => {
     let active = true
 
+    const controller = new AbortController()
+
     const timer = window.setTimeout(async () => {
       try {
-        const conversations = await chatService.list(searchQuery)
+        const conversations =
+          await chatService.list(
+            searchQuery,
+            controller.signal
+          )
 
         if (!active || !mounted.current) return
 
         setConvs(conversations)
+
         setHistErr('')
       } catch (error) {
-        if (!active || !mounted.current) return
+        if (
+          !active ||
+          !mounted.current ||
+          controller.signal.aborted
+        ) {
+          return
+        }
 
         setHistErr(
-          getErrorMessage(error, 'Unable to load history.')
+          getErrorMessage(
+            error,
+            'Unable to load history.'
+          )
         )
       }
     }, 250)
 
     return () => {
       active = false
+
+      controller.abort()
+
       window.clearTimeout(timer)
     }
   }, [searchQuery])
@@ -236,13 +331,19 @@ export default function Chat() {
 
     const loadDocuments = async () => {
       try {
-        const documents = await documentService.list()
+        const documents =
+          await documentService.list()
 
         if (active && mounted.current) {
           setDocs(documents)
         }
       } catch (error) {
-        console.error('Document loading failed:', error)
+        if (active && mounted.current) {
+          console.error(
+            'Document loading failed:',
+            error
+          )
+        }
       }
     }
 
@@ -258,15 +359,34 @@ export default function Chat() {
   // ------------------------------------------------
 
   useEffect(() => {
-    const handleOnline = () => setOnline(true)
-    const handleOffline = () => setOnline(false)
+    const handleOnline = () => {
+      setOnline(true)
+    }
 
-    window.addEventListener('online', handleOnline)
-    window.addEventListener('offline', handleOffline)
+    const handleOffline = () => {
+      setOnline(false)
+    }
+
+    window.addEventListener(
+      'online',
+      handleOnline
+    )
+
+    window.addEventListener(
+      'offline',
+      handleOffline
+    )
 
     return () => {
-      window.removeEventListener('online', handleOnline)
-      window.removeEventListener('offline', handleOffline)
+      window.removeEventListener(
+        'online',
+        handleOnline
+      )
+
+      window.removeEventListener(
+        'offline',
+        handleOffline
+      )
     }
   }, [])
 
@@ -277,14 +397,22 @@ export default function Chat() {
   useEffect(() => {
     let active = true
 
-    // Cancel a request belonging to the previous route.
     abort.current?.abort()
+
     abort.current = null
+
+    activeConversation.current =
+      conversationId || null
+
+    setBusy(false)
 
     setErr(null)
 
+    lastQ.current = ''
+
     if (!conversationId) {
       setMsgs([])
+
       setLoadingMsgs(false)
 
       return () => {
@@ -293,11 +421,15 @@ export default function Chat() {
     }
 
     setMsgs([])
+
     setLoadingMsgs(true)
 
     const loadMessages = async () => {
       try {
-        const messages = await chatService.messages(conversationId)
+        const messages =
+          await chatService.messages(
+            conversationId
+          )
 
         if (!active || !mounted.current) return
 
@@ -315,7 +447,10 @@ export default function Chat() {
           error instanceof ApiError
             ? error
             : new ApiError(
-                getErrorMessage(error, 'Unable to load messages.')
+                getErrorMessage(
+                  error,
+                  'Unable to load messages.'
+                )
               )
         )
       } finally {
@@ -329,6 +464,7 @@ export default function Chat() {
 
     return () => {
       active = false
+
       abort.current?.abort()
     }
   }, [conversationId])
@@ -348,171 +484,288 @@ export default function Chat() {
   // ASK QUESTION
   // ------------------------------------------------
 
-  const ask = async (question: string) => {
+  const ask = async (
+    question: string,
+    retry = false
+  ) => {
     question = question.trim()
 
+    // Validate question.
+
     if (!question) {
-      setErr(new ApiError('Type a question first.'))
+      setErr(
+        new ApiError(
+          'Type a question first.'
+        )
+      )
+
       return
     }
 
-    if (busy) return
+    if (question.length > 2000) {
+      setErr(
+        new ApiError(
+          'Question must not exceed 2,000 characters.'
+        )
+      )
+
+      return
+    }
+
+    // Prevent simultaneous requests.
+
+    if (
+      busy ||
+      abort.current ||
+      loadingMsgs
+    ) {
+      return
+    }
+
+    // Validate context.
 
     if (!ctx.trim() && !sel) {
       setCtxOpen(true)
+
       setErr(
         new ApiError(
           'Add context first: upload a document or paste your text.'
         )
       )
+
       return
     }
 
-if (!online) {
-  setErr(
-    new ApiError('You are offline. Reconnect to continue.')
-  )
-  return
-}
+    // Check internet connection.
 
-// Close knowledge sources popup immediately
-// after successful question validation.
-setCtxOpen(false)
+    if (!online) {
+      setErr(
+        new ApiError(
+          'You are offline. Reconnect to continue.'
+        )
+      )
 
-setErr(null)
-setBusy(true)
+      return
+    }
 
-lastQ.current = question
+    // Close knowledge sources immediately.
 
-    const controller = new AbortController()
+    setCtxOpen(false)
+
+    setErr(null)
+
+    setBusy(true)
+
+    lastQ.current = question
+
+    const controller =
+      new AbortController()
+
     abort.current = controller
 
     let newConversationId: string | null = null
 
     try {
-      let id = conversationId
+      let id =
+        conversationId ||
+        activeConversation.current
 
-      // Create a conversation without navigating yet.
-      // Navigation before the API request completes can cancel
-      // the request through the conversation-loading effect.
+      // Create conversation when necessary.
 
       if (!id) {
-        const conversation = await chatService.create(
-          question.slice(0, 60)
-        )
+        const conversation =
+          await chatService.create(
+            question.slice(0, 60)
+          )
+
+        if (
+          !mounted.current ||
+          controller.signal.aborted
+        ) {
+          return
+        }
 
         id = conversation.id
-        newConversationId = conversation.id
+
+        newConversationId =
+          conversation.id
+
+        activeConversation.current =
+          conversation.id
+      } else if (!conversationId) {
+        newConversationId = id
       }
 
-      if (!mounted.current || controller.signal.aborted) return
+      if (
+        !mounted.current ||
+        controller.signal.aborted
+      ) {
+        return
+      }
 
-      // Save user message.
+      // Avoid duplicating the user message
+      // when retrying a failed request.
 
-      const userMessage = await chatService.saveMessage(id, {
-        role: 'user',
-        content: question,
-      })
+      const previousMessage =
+        msgs[msgs.length - 1]
 
-      if (!mounted.current || controller.signal.aborted) return
+      const alreadySaved =
+        retry &&
+        previousMessage?.role === 'user' &&
+        previousMessage.content === question &&
+        previousMessage.conversationId === id
 
-      setMsgs(current => [...current, userMessage])
+      if (!alreadySaved) {
+        const userMessage =
+          await chatService.saveMessage(id, {
+            role: 'user',
+            content: question,
+          })
+
+        if (
+          !mounted.current ||
+          controller.signal.aborted
+        ) {
+          return
+        }
+
+        setMsgs(current => [
+          ...current,
+          userMessage,
+        ])
+      }
+
       setText('')
 
-      // Call the NeMo QA backend.
+      // --------------------------------------------
+      // AUTOMATIC HYBRID QA REQUEST
+      // --------------------------------------------
+      //
+      // The Express backend handles:
+      //
+      // 1. Primary trained NeMo BERT model.
+      // 2. Automatic answer enhancement.
+      // 3. Automatic fallback when required.
+      // 4. Document-grounded answer validation.
+      //
+      // No user selection or additional checkbox.
+      // No Gemini API key in the frontend.
+      // --------------------------------------------
 
-      const result = await questionService.ask(
-        {
-          question,
-          context: sel ? undefined : ctx,
-          documentId: sel || undefined,
-          conversationId: id,
-        },
-        controller.signal
-      )
+      const result =
+        await questionService.ask(
+          {
+            question,
 
-      if (!mounted.current || controller.signal.aborted) return
+            context:
+              sel ? undefined : ctx,
 
-      // Check the QA response.
+            documentId:
+              sel || undefined,
 
-      // Check the QA response.
+            conversationId: id,
+          },
+          controller.signal
+        )
 
-console.log('[KNOWORA QA] Response:', result)
+      if (
+        !mounted.current ||
+        controller.signal.aborted
+      ) {
+        return
+      }
 
-if (!result.answer?.trim()) {
+      // --------------------------------------------
+      // VALIDATE RESPONSE
+      // --------------------------------------------
 
-  const statusMessages: Record<string, string> = {
+      const hasAnswer =
+        result.answered === true &&
+        typeof result.answer === 'string' &&
+        result.answer.trim().length > 0
 
-    qa_model_not_configured:
-      'The NeMo model URL is not configured.',
+      const isNoAnswer =
+        result.status === 'no_answer_found'
 
-    qa_service_unavailable:
-      'Unable to connect to the ML backend. Check Colab.',
+      // Genuine service errors should display
+      // an error message instead of an answer.
 
-    qa_service_timeout:
-      'The ML model took too long to respond.',
+      if (!hasAnswer && !isNoAnswer) {
+        throw new ApiError(
+          QA_STATUS_MESSAGES[
+            String(result.status)
+          ] ||
+            'Unable to answer your question. Please try again.'
+        )
+      }
 
-    qa_service_error:
-      'The ML backend returned an error.',
+      // --------------------------------------------
+      // PREPARE ASSISTANT RESPONSE
+      // --------------------------------------------
 
-    qa_prediction_failed:
-      'The model could not process the prediction.',
+      const assistantContent =
+        hasAnswer && result.answer
+          ? result.answer.trim()
+          : 'No answer found in the supplied context.'
 
-    document_not_found:
-      'Selected document is unavailable or not processed.',
+      // --------------------------------------------
+      // SAVE ASSISTANT MESSAGE
+      // --------------------------------------------
 
-    no_documents_available:
-      'Please upload a readable document or paste text.',
+      const assistantMessage =
+        await chatService.saveMessage(id, {
+          role: 'assistant',
 
-    invalid_question_or_context:
-      'Question or context is missing.',
+          content: assistantContent,
 
-    question_processing_failed:
-      'The backend could not process your question.',
+          result,
+        })
 
-    no_answer_found:
-      'No answer was found in the supplied documents.',
-  }
+      if (
+        !mounted.current ||
+        controller.signal.aborted
+      ) {
+        return
+      }
 
-  throw new ApiError(
-    statusMessages[String(result.status)] ||
-    `Question answering failed: ${result.status || 'Unknown error'}`
-  )
-}
-
-      // Save assistant response.
-
-      const assistantMessage = await chatService.saveMessage(id, {
-        role: 'assistant',
-        content: result.answer,
-        result,
-      })
-
-      if (!mounted.current || controller.signal.aborted) return
+      // Display final response.
 
       setMsgs(current => [
         ...current,
         {
           ...assistantMessage,
-          result: assistantMessage.result ?? result,
+
+          result:
+            assistantMessage.result ??
+            result,
         },
       ])
+
+      // Clear retry reference after success.
+
+      lastQ.current = ''
 
       // Refresh conversation history.
 
       void refresh(searchQuery)
 
-      // Navigate only after the first question has completed.
-      // This prevents the route effect from cancelling the request.
+      // Navigate only after the first question
+      // and assistant answer have been saved.
 
       if (newConversationId) {
-        navigate(`/chat/${newConversationId}`, {
-          replace: true,
-        })
+        navigate(
+          `/chat/${newConversationId}`,
+          {
+            replace: true,
+          }
+        )
       }
-
     } catch (error) {
       if (!mounted.current) return
+
+      if (controller.signal.aborted) {
+        return
+      }
 
       if (
         error instanceof ApiError &&
@@ -520,8 +773,6 @@ if (!result.answer?.trim()) {
       ) {
         return
       }
-
-      if (controller.signal.aborted) return
 
       setErr(
         error instanceof ApiError
@@ -534,13 +785,15 @@ if (!result.answer?.trim()) {
             )
       )
 
+      void refresh(searchQuery)
     } finally {
-      if (mounted.current) {
-        setBusy(false)
+      if (
+        mounted.current &&
+        abort.current === controller
+      ) {
+        abort.current = null
 
-        if (abort.current === controller) {
-          abort.current = null
-        }
+        setBusy(false)
       }
     }
   }
@@ -550,6 +803,8 @@ if (!result.answer?.trim()) {
   // ------------------------------------------------
 
   const upload = async (file: File) => {
+    if (busy || pct !== null) return
+
     setErr(null)
 
     if (!isAllowedFile(file)) {
@@ -558,42 +813,67 @@ if (!result.answer?.trim()) {
           'Only PDF, DOCX and TXT files are supported.'
         )
       )
+
+      return
+    }
+
+    if (file.size === 0) {
+      setErr(
+        new ApiError(
+          'The selected file is empty.'
+        )
+      )
+
       return
     }
 
     if (file.size > MAX_FILE_SIZE) {
       setErr(
-        new ApiError('File size must be below 20 MB.')
+        new ApiError(
+          'File size must not exceed 20 MB.'
+        )
       )
+
       return
     }
 
     setPct(0)
 
     try {
-      const document = await documentService.upload(
-        file,
-        setPct
-      )
+      const document =
+        await documentService.upload(
+          file,
+          progress => {
+            if (mounted.current) {
+              setPct(progress)
+            }
+          }
+        )
 
       if (!mounted.current) return
 
       setDocs(current => [
         document,
-        ...current.filter(item => item.id !== document.id),
+        ...current.filter(
+          item => item.id !== document.id
+        ),
       ])
 
       setSel(document.id)
-      setCtx('')
-      setCtxOpen(true)
 
+      setCtx('')
+
+      setCtxOpen(true)
     } catch (error) {
       if (mounted.current) {
         setErr(
           error instanceof ApiError
             ? error
             : new ApiError(
-                getErrorMessage(error, 'Document upload failed.')
+                getErrorMessage(
+                  error,
+                  'Document upload failed.'
+                )
               )
         )
       }
@@ -608,10 +888,15 @@ if (!result.answer?.trim()) {
   // DRAG AND DROP
   // ------------------------------------------------
 
-  const drop = (event: DragEvent<HTMLDivElement>) => {
+  const drop = (
+    event: DragEvent<HTMLDivElement>
+  ) => {
     event.preventDefault()
 
-    const file = event.dataTransfer.files[0]
+    if (busy || pct !== null) return
+
+    const file =
+      event.dataTransfer.files[0]
 
     if (file) {
       void upload(file)
@@ -622,26 +907,40 @@ if (!result.answer?.trim()) {
   // REMOVE DOCUMENT
   // ------------------------------------------------
 
-  const removeDoc = async (document: Document) => {
+  const removeDoc = async (
+    document: Document
+  ) => {
+    if (busy) return
+
     try {
-      await documentService.remove(document.id)
+      await documentService.remove(
+        document.id
+      )
 
       if (!mounted.current) return
 
       setDocs(current =>
-        current.filter(item => item.id !== document.id)
+        current.filter(
+          item => item.id !== document.id
+        )
       )
 
-      if (sel === document.id) {
-        setSel(null)
-      }
-
+      setSel(current =>
+        current === document.id
+          ? null
+          : current
+      )
     } catch (error) {
+      if (!mounted.current) return
+
       setErr(
         error instanceof ApiError
           ? error
           : new ApiError(
-              getErrorMessage(error, 'Unable to remove document.')
+              getErrorMessage(
+                error,
+                'Unable to remove document.'
+              )
             )
       )
     }
@@ -651,20 +950,38 @@ if (!result.answer?.trim()) {
   // RENAME CONVERSATION
   // ------------------------------------------------
 
-  const rename = async (conversation: Conversation) => {
+  const rename = async (
+    conversation: Conversation
+  ) => {
     const title = window
-      .prompt('Rename conversation', conversation.title)
+      .prompt(
+        'Rename conversation',
+        conversation.title
+      )
       ?.trim()
 
-    if (!title || title === conversation.title) return
+    if (
+      !title ||
+      title === conversation.title
+    ) {
+      return
+    }
 
     try {
-      await chatService.rename(conversation.id, title)
-      await refresh(searchQuery)
+      await chatService.rename(
+        conversation.id,
+        title
+      )
 
+      await refresh(searchQuery)
     } catch (error) {
+      if (!mounted.current) return
+
       setHistErr(
-        getErrorMessage(error, 'Unable to rename conversation.')
+        getErrorMessage(
+          error,
+          'Unable to rename conversation.'
+        )
       )
     }
   }
@@ -673,29 +990,56 @@ if (!result.answer?.trim()) {
   // DELETE CONVERSATION
   // ------------------------------------------------
 
-  const del = async (conversation: Conversation) => {
+  const del = async (
+    conversation: Conversation
+  ) => {
     if (
-      !window.confirm(`Delete "${conversation.title}"?`)
+      !window.confirm(
+        `Delete "${conversation.title}"?`
+      )
     ) {
       return
     }
 
     try {
-      await chatService.remove(conversation.id)
+      await chatService.remove(
+        conversation.id
+      )
 
       if (!mounted.current) return
 
-      if (conversation.id === conversationId) {
+      if (
+        conversation.id === conversationId ||
+        conversation.id === activeConversation.current
+      ) {
         abort.current?.abort()
+
+        abort.current = null
+
+        activeConversation.current = null
+
+        lastQ.current = ''
+
+        setBusy(false)
+
         setMsgs([])
+
+        setText('')
+
+        setErr(null)
+
         navigate('/chat')
       }
 
       await refresh(searchQuery)
-
     } catch (error) {
+      if (!mounted.current) return
+
       setHistErr(
-        getErrorMessage(error, 'Unable to delete conversation.')
+        getErrorMessage(
+          error,
+          'Unable to delete conversation.'
+        )
       )
     }
   }
@@ -706,18 +1050,36 @@ if (!result.answer?.trim()) {
 
   const newConversation = () => {
     abort.current?.abort()
+
     abort.current = null
 
+    activeConversation.current = null
+
+    lastQ.current = ''
+
     setBusy(false)
+
+    setLoadingMsgs(false)
+
     setMsgs([])
+
     setText('')
+
     setCtx('')
+
     setSel(null)
+
     setCtxOpen(false)
+
     setErr(null)
+
     setPct(null)
 
     navigate('/chat')
+
+    if (window.innerWidth < 800) {
+      setOpen(false)
+    }
   }
 
   // ------------------------------------------------
@@ -727,13 +1089,26 @@ if (!result.answer?.trim()) {
   const handleLogout = async () => {
     abort.current?.abort()
 
+    abort.current = null
+
+    setBusy(false)
+
     try {
       await logout()
+
       navigate('/login')
     } catch (error) {
-      console.error('Logout failed:', error)
+      console.error(
+        'Logout failed:',
+        error
+      )
+
+      if (!mounted.current) return
+
       setErr(
-        new ApiError('Unable to log out. Please try again.')
+        new ApiError(
+          'Unable to log out. Please try again.'
+        )
       )
     }
   }
@@ -758,13 +1133,20 @@ if (!result.answer?.trim()) {
 
       {/* SIDEBAR */}
 
-      <aside className={`glass side ${open ? 'open' : ''}`}>
+      <aside
+        className={`glass side ${
+          open ? 'open' : ''
+        }`}
+      >
 
         <div className="side-in">
 
           <div className="row between chat-brand">
 
-            <Link to="/" className="brand">
+            <Link
+              to="/"
+              className="brand"
+            >
               KNOWORA
             </Link>
 
@@ -783,6 +1165,7 @@ if (!result.answer?.trim()) {
             onClick={newConversation}
           >
             <Plus size={18} />
+
             New conversation
           </button>
 
@@ -796,7 +1179,11 @@ if (!result.answer?.trim()) {
               className="field"
               placeholder="Search conversations..."
               value={searchQuery}
-              onChange={event => setSearchQuery(event.target.value)}
+              onChange={event =>
+                setSearchQuery(
+                  event.target.value
+                )
+              }
             />
 
           </label>
@@ -807,27 +1194,37 @@ if (!result.answer?.trim()) {
 
             {histErr && (
               <p className="err small">
+
                 {histErr}
+
                 <button
                   className="link"
-                  onClick={() => void refresh(searchQuery)}
+                  onClick={() =>
+                    void refresh(searchQuery)
+                  }
                 >
                   Retry
                 </button>
+
               </p>
             )}
 
             {!histErr && !convs.length && (
               <p className="mute small">
+
                 {searchQuery
                   ? 'No conversations found.'
                   : 'Your conversations will appear here.'}
+
               </p>
             )}
 
             {groups.map(([label, list]) => (
 
-              <div key={label} className="history-group">
+              <div
+                key={label}
+                className="history-group"
+              >
 
                 <small className="mute">
                   {label}
@@ -847,7 +1244,9 @@ if (!result.answer?.trim()) {
                     <Link
                       to={`/chat/${conversation.id}`}
                       onClick={() => {
-                        if (window.innerWidth < 800) {
+                        if (
+                          window.innerWidth < 800
+                        ) {
                           setOpen(false)
                         }
                       }}
@@ -857,7 +1256,9 @@ if (!result.answer?.trim()) {
 
                     <button
                       className="icon"
-                      onClick={() => void rename(conversation)}
+                      onClick={() =>
+                        void rename(conversation)
+                      }
                       aria-label="Rename conversation"
                     >
                       <Pencil size={13} />
@@ -865,7 +1266,9 @@ if (!result.answer?.trim()) {
 
                     <button
                       className="icon"
-                      onClick={() => void del(conversation)}
+                      onClick={() =>
+                        void del(conversation)
+                      }
                       aria-label="Delete conversation"
                     >
                       <Trash2 size={13} />
@@ -886,7 +1289,8 @@ if (!result.answer?.trim()) {
           <div className="side-foot">
 
             <div className="avatar">
-              {user?.fullName?.[0]?.toUpperCase() || 'U'}
+              {user?.fullName?.[0]?.toUpperCase() ||
+                'U'}
             </div>
 
             <span className="grow trunc">
@@ -903,7 +1307,9 @@ if (!result.answer?.trim()) {
 
             <button
               className="icon"
-              onClick={() => void handleLogout()}
+              onClick={() =>
+                void handleLogout()
+              }
               aria-label="Log out"
             >
               <LogOut size={18} />
@@ -940,8 +1346,13 @@ if (!result.answer?.trim()) {
             </span>
 
             <span>
+
               KNOWORA
-              <small>INTELLIGENT RESEARCH SPACE</small>
+
+              <small>
+                INTELLIGENT RESEARCH SPACE
+              </small>
+
             </span>
 
           </div>
@@ -956,7 +1367,9 @@ if (!result.answer?.trim()) {
               }
             />
 
-            {online ? 'Connected' : 'Offline'}
+            {online
+              ? 'Connected'
+              : 'Offline'}
 
           </div>
 
@@ -966,7 +1379,9 @@ if (!result.answer?.trim()) {
 
         <div className="redesign-content">
 
-          {!msgs.length && !loadingMsgs ? (
+          {!msgs.length &&
+          !loadingMsgs &&
+          !busy ? (
 
             <section className="welcome-redesign">
 
@@ -985,10 +1400,16 @@ if (!result.answer?.trim()) {
               <div className="welcome-icon">
 
                 <div className="welcome-icon-ring">
-                  <FileText size={36} strokeWidth={1.3} />
+
+                  <FileText
+                    size={36}
+                    strokeWidth={1.3}
+                  />
+
                 </div>
 
                 <span className="orbit orbit-one" />
+
                 <span className="orbit orbit-two" />
 
               </div>
@@ -996,15 +1417,26 @@ if (!result.answer?.trim()) {
               {/* HEADING */}
 
               <h1>
+
                 Every document.
+
                 <br />
-                <span>One intelligent conversation.</span>
+
+                <span>
+                  One intelligent conversation.
+                </span>
+
               </h1>
 
               <p className="welcome-description">
-                Explore your knowledge without searching endlessly.
-                Upload your documents, ask naturally and discover
-                answers grounded in your own material.
+
+                Explore your knowledge without
+                searching endlessly.
+
+                Upload your documents, ask naturally
+                and discover answers grounded in
+                your own material.
+
               </p>
 
               {/* ACTIONS */}
@@ -1013,21 +1445,30 @@ if (!result.answer?.trim()) {
 
                 <button
                   className="upload-primary"
-                  onClick={() => setCtxOpen(true)}
+                  onClick={() =>
+                    setCtxOpen(true)
+                  }
                 >
+
                   <Paperclip size={19} />
+
                   Add your documents
+
                   <span>+</span>
+
                 </button>
 
                 <button
                   className="paste-secondary"
                   onClick={() => {
                     setCtxOpen(true)
+
                     setSel(null)
                   }}
                 >
+
                   Paste your text
+
                 </button>
 
               </div>
@@ -1036,7 +1477,9 @@ if (!result.answer?.trim()) {
 
               <div className="suggestion-heading">
 
-                <span>EXPLORE WHAT YOU CAN ASK</span>
+                <span>
+                  EXPLORE WHAT YOU CAN ASK
+                </span>
 
                 <span className="suggestion-line" />
 
@@ -1047,25 +1490,39 @@ if (!result.answer?.trim()) {
                 {[
                   {
                     icon: <Search size={19} />,
-                    title: 'Find key information',
+
+                    title:
+                      'Find key information',
+
                     description:
                       'Locate important details across your documents.',
+
                     question:
                       'What are the most important points in my document?',
                   },
+
                   {
                     icon: <FileText size={19} />,
-                    title: 'Understand documents',
+
+                    title:
+                      'Understand documents',
+
                     description:
                       'Get clear explanations of complex material.',
+
                     question:
                       'Explain the main concepts in my document.',
                   },
+
                   {
                     icon: <Check size={19} />,
-                    title: 'Verify information',
+
+                    title:
+                      'Verify information',
+
                     description:
                       'Find supporting passages and evidence.',
+
                     question:
                       'Show me the evidence supporting the main conclusion.',
                   },
@@ -1076,6 +1533,7 @@ if (!result.answer?.trim()) {
                     key={item.title}
                     onClick={() => {
                       setText(item.question)
+
                       setCtxOpen(true)
                     }}
                   >
@@ -1084,9 +1542,13 @@ if (!result.answer?.trim()) {
                       {item.icon}
                     </span>
 
-                    <strong>{item.title}</strong>
+                    <strong>
+                      {item.title}
+                    </strong>
 
-                    <span>{item.description}</span>
+                    <span>
+                      {item.description}
+                    </span>
 
                     <span className="suggestion-arrow">
                       ↗
@@ -1102,14 +1564,22 @@ if (!result.answer?.trim()) {
 
               <div className="supported-formats">
 
-                <span>BUILT FOR YOUR KNOWLEDGE</span>
+                <span>
+                  BUILT FOR YOUR KNOWLEDGE
+                </span>
 
                 <div>
+
                   <span>PDF</span>
+
                   <span>DOCX</span>
+
                   <span>TXT</span>
+
                   <span>Research papers</span>
+
                   <span>Notes</span>
+
                 </div>
 
               </div>
@@ -1124,7 +1594,9 @@ if (!result.answer?.trim()) {
 
               {loadingMsgs && (
                 <p className="mute center">
+
                   Loading conversation...
+
                 </p>
               )}
 
@@ -1142,45 +1614,64 @@ if (!result.answer?.trim()) {
                   {message.role === 'user' ? (
 
                     <>
+
                       <div className="message-avatar user-avatar">
-                        {user?.fullName?.[0]?.toUpperCase() || 'U'}
+
+                        {user?.fullName?.[0]?.toUpperCase() ||
+                          'U'}
+
                       </div>
 
                       <div className="message-body">
 
-                        <small>You</small>
+                        <small>
+                          You
+                        </small>
 
                         <div className="message-bubble">
+
                           {message.content}
+
                         </div>
 
                       </div>
+
                     </>
 
                   ) : (
 
                     <>
+
                       <div className="message-avatar ai-avatar">
+
                         <FileText size={19} />
+
                       </div>
 
                       <div className="message-body">
 
-                        <small>KNOWORA</small>
+                        <small>
+                          KNOWORA
+                        </small>
 
                         {message.result ? (
 
-                          <AnswerCard r={message.result} />
+                          <AnswerCard
+                            r={message.result}
+                          />
 
                         ) : (
 
                           <div className="message-bubble">
+
                             {message.content}
+
                           </div>
 
                         )}
 
                       </div>
+
                     </>
 
                   )}
@@ -1196,11 +1687,15 @@ if (!result.answer?.trim()) {
                 <div className="ai-thinking">
 
                   <span />
+
                   <span />
+
                   <span />
 
                   <small>
+
                     Exploring your knowledge...
+
                   </small>
 
                 </div>
@@ -1222,25 +1717,38 @@ if (!result.answer?.trim()) {
           <div
             className="redesign-context glass"
             onDrop={drop}
-            onDragOver={event => event.preventDefault()}
+            onDragOver={event =>
+              event.preventDefault()
+            }
           >
 
             <div className="row between">
 
               <div>
-                <strong>Knowledge sources</strong>
+
+                <strong>
+                  Knowledge sources
+                </strong>
 
                 <p className="mute small">
-                  Choose a document or paste your content.
+
+                  Choose a document or paste
+                  your content.
+
                 </p>
+
               </div>
 
               <button
                 className="icon"
-                onClick={() => setCtxOpen(false)}
+                onClick={() =>
+                  setCtxOpen(false)
+                }
                 aria-label="Close context panel"
               >
+
                 <X size={18} />
+
               </button>
 
             </div>
@@ -1249,11 +1757,15 @@ if (!result.answer?.trim()) {
 
             <div className="docs">
 
-              {!docs.length && pct === null && (
+              {!docs.length &&
+                pct === null && (
 
                 <p className="mute small">
-                  No documents yet. Upload a PDF, DOCX or TXT file,
-                  or drag one into this panel.
+
+                  No documents yet. Upload a PDF,
+                  DOCX or TXT file, or drag one
+                  into this panel.
+
                 </p>
 
               )}
@@ -1263,12 +1775,15 @@ if (!result.answer?.trim()) {
                 <div
                   key={document.id}
                   className={`doc ${
-                    sel === document.id ? 'on' : ''
+                    sel === document.id
+                      ? 'on'
+                      : ''
                   }`}
                 >
 
                   <button
                     className="doc-pick"
+                    disabled={busy}
                     onClick={() => {
                       setSel(
                         sel === document.id
@@ -1283,21 +1798,30 @@ if (!result.answer?.trim()) {
                     <FileText size={17} />
 
                     <span className="trunc">
+
                       {document.name}
+
                     </span>
 
                     {sel === document.id && (
+
                       <Check size={15} />
+
                     )}
 
                   </button>
 
                   <button
                     className="icon"
-                    onClick={() => void removeDoc(document)}
+                    disabled={busy}
+                    onClick={() =>
+                      void removeDoc(document)
+                    }
                     aria-label={`Remove ${document.name}`}
                   >
+
                     <X size={14} />
+
                   </button>
 
                 </div>
@@ -1313,15 +1837,22 @@ if (!result.answer?.trim()) {
               <Paperclip size={19} />
 
               <span>
+
                 Upload PDF, DOCX or TXT
+
               </span>
 
               <input
                 type="file"
                 hidden
+                disabled={
+                  busy ||
+                  pct !== null
+                }
                 accept=".pdf,.docx,.txt"
                 onChange={event => {
-                  const file = event.target.files?.[0]
+                  const file =
+                    event.target.files?.[0]
 
                   if (file) {
                     void upload(file)
@@ -1336,7 +1867,9 @@ if (!result.answer?.trim()) {
             {pct !== null && (
 
               <p className="small">
+
                 Uploading: {pct}%
+
               </p>
 
             )}
@@ -1347,17 +1880,27 @@ if (!result.answer?.trim()) {
               className="field context-input"
               placeholder="Or paste your document text here..."
               value={ctx}
-              disabled={!!sel}
-              onChange={event => setCtx(event.target.value)}
+              disabled={
+                !!sel ||
+                busy
+              }
+              onChange={event =>
+                setCtx(event.target.value)
+              }
             />
 
             {ctx && (
 
               <button
                 className="link small"
-                onClick={() => setCtx('')}
+                disabled={busy}
+                onClick={() =>
+                  setCtx('')
+                }
               >
+
                 Clear pasted text
+
               </button>
 
             )}
@@ -1374,18 +1917,33 @@ if (!result.answer?.trim()) {
 
           {err && (
 
-            <div className="glass errbox" role="alert">
+            <div
+              className="glass errbox"
+              role="alert"
+            >
 
-              <span>{err.message}</span>
+              <span>
+                {err.message}
+              </span>
 
-              {lastQ.current && !busy && online && (
+              {lastQ.current &&
+                !busy &&
+                online && (
 
                 <button
                   className="link"
-                  onClick={() => void ask(lastQ.current)}
+                  onClick={() =>
+                    void ask(
+                      lastQ.current,
+                      true
+                    )
+                  }
                 >
+
                   <RotateCw size={14} />
+
                   Retry
+
                 </button>
 
               )}
@@ -1400,6 +1958,7 @@ if (!result.answer?.trim()) {
             className="redesign-composer"
             onSubmit={event => {
               event.preventDefault()
+
               void ask(text)
             }}
           >
@@ -1407,28 +1966,41 @@ if (!result.answer?.trim()) {
             <button
               type="button"
               className="composer-attach"
-              onClick={() => setCtxOpen(value => !value)}
+              onClick={() =>
+                setCtxOpen(value => !value)
+              }
+              disabled={busy}
               title="Add documents"
               aria-label="Add documents"
             >
+
               <Paperclip size={21} />
+
             </button>
 
             <input
               value={text}
-              onChange={event => setText(event.target.value)}
+              onChange={event =>
+                setText(event.target.value)
+              }
               placeholder="Ask anything about your documents..."
-              disabled={busy}
+              disabled={
+                busy ||
+                loadingMsgs
+              }
+              maxLength={2000}
             />
 
             <div className="composer-right">
 
               <span>
+
                 {sel
                   ? '1 source selected'
-                  : ctx
+                  : ctx.trim()
                     ? 'Text context added'
                     : 'Add a source to begin'}
+
               </span>
 
               <button
@@ -1436,13 +2008,17 @@ if (!result.answer?.trim()) {
                 type="submit"
                 disabled={
                   busy ||
+                  loadingMsgs ||
+                  pct !== null ||
                   !online ||
                   !text.trim() ||
                   (!ctx.trim() && !sel)
                 }
                 aria-label="Send question"
               >
+
                 <Send size={19} />
+
               </button>
 
             </div>
@@ -1450,8 +2026,15 @@ if (!result.answer?.trim()) {
           </form>
 
           <p className="composer-disclaimer">
-            KNOWORA answers using your provided context.
-            Always verify important information against its source.
+
+            KNOWORA answers using your provided
+            context. Questions and relevant document
+            content may be processed by third-party
+            AI services, including Google Gemini.
+            Avoid sharing sensitive information.
+            Always verify important information
+            against its source.
+
           </p>
 
         </footer>
