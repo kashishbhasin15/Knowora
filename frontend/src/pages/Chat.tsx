@@ -368,17 +368,21 @@ export default function Chat() {
       return
     }
 
-    if (!online) {
-      setErr(
-        new ApiError('You are offline. Reconnect to continue.')
-      )
-      return
-    }
+if (!online) {
+  setErr(
+    new ApiError('You are offline. Reconnect to continue.')
+  )
+  return
+}
 
-    setErr(null)
-    setBusy(true)
+// Close knowledge sources popup immediately
+// after successful question validation.
+setCtxOpen(false)
 
-    lastQ.current = question
+setErr(null)
+setBusy(true)
+
+lastQ.current = question
 
     const controller = new AbortController()
     abort.current = controller
